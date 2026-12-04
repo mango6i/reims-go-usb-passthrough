@@ -129,9 +129,33 @@ function Get-PhoneProperty([string]$InstanceId, [string]$Key) {
 }
 
 function Get-LibUsbPackage {
-    @(Get-WindowsDriver -Online | Where-Object {
-        $_.ProviderName -eq 'libusb-win32' -and [IO.Path]::GetFileName($_.OriginalFileName) -eq 'libusb0.inf'
+    # Get-WindowsDriver -Online costs about 40 s per call because DISM opens an
+    # image session and enumerates every driver. Reading the published OEM INF
+    # headers finds the same package in a fraction of a second.
+    $infRoot = Join-Path $env:SystemRoot 'INF'
+    @(foreach ($inf in Get-ChildItem -LiteralPath $infRoot -Filter 'oem*.inf' -ErrorAction SilentlyContinue) {
+        $head = Get-Content -LiteralPath $inf.FullName -TotalCount 64 -ErrorAction SilentlyContinue
+        if (!$head) { continue }
+        $text = $head -join "`n"
+        if ($text -match '(?im)^\s*Provider\s*=\s*"libusb-win32"' -and
+            $text -match '(?im)^\s*CatalogFile\s*=\s*libusb0\.cat') {
+            [pscustomobject]@{
+                Driver = $inf.Name
+                ProviderName = 'libusb-win32'
+                DriverVersion = ([regex]::Match($text, '(?im)^\s*DriverVer\s*=\s*([^\r\n]+)')).Groups[1].Value.Trim()
+                OriginalFileName = $inf.FullName
+            }
+        }
     })
+}
+
+function Get-StagedLibUsbSys([string]$ExpectedHash) {
+    $repository = Join-Path $env:SystemRoot 'System32/DriverStore/FileRepository'
+    foreach ($dir in Get-ChildItem -LiteralPath $repository -Directory -Filter 'libusb0.inf_*' -ErrorAction SilentlyContinue) {
+        $candidate = Join-Path $dir.FullName 'amd64/libusb0.sys'
+        if (!(Test-Path -LiteralPath $candidate)) { continue }
+        if ((Get-FileHash -LiteralPath $candidate).Hash -eq $ExpectedHash) { return $candidate }
+    }
 }
 
 function Invoke-PhonePnP([ValidateSet('restart','disable','enable')][string]$Action, [string]$InstanceId) {
@@ -251,9 +275,26 @@ function Invoke-IPhoneCapture {
         $_ -match '^PCIROOT\([A-Fa-f0-9]+\)(?:#PCI\([A-Fa-f0-9]+\))+#USBROOT\([0-9]+\)(?:#USB\([0-9]+\))+$'
     })
     $stock = Join-Path $env:ProgramFiles 'usbipd-win/usbipd.exe'
-    $state = (& $stock state | ConvertFrom-Json)
+    $start = [Diagnostics.ProcessStartInfo]::new($stock, 'state')
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    # The stock tool prints UTF-8 JSON. Without an explicit encoding PowerShell
+    # decodes native output with the OEM code page and breaks non-ASCII names.
+    $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stockJson = $process.StandardOutput.ReadToEnd()
+        $null = $process.StandardError.ReadToEnd()
+        if (!$process.WaitForExit(20000)) { throw 'The USB/IP device list did not respond.' }
+        $stockCode = $process.ExitCode
+    } finally { $process.Dispose() }
+    if ($stockCode) { throw 'The USB/IP device list failed.' }
+    $state = $stockJson | ConvertFrom-Json
     $record = @($state.Devices | Where-Object InstanceId -eq $phoneId)
-    if ($LASTEXITCODE -or $record.Count -ne 1 -or $location.Count -ne 1 -or
+    if ($record.Count -ne 1 -or $location.Count -ne 1 -or
         $record[0].BusId -notmatch '^[1-9][0-9]?-[1-9][0-9]?$' -or $record[0].PersistedGuid -or $record[0].ClientIPAddress) {
         throw 'The connected phone must be unshared and have a unique local USB port.'
     }
@@ -295,24 +336,37 @@ function Invoke-IPhoneCapture {
     $oemInf = $null
     $failure = $null
     $cleanupErrors = [Collections.Generic.List[string]]::new()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $publishedState = $false
     try {
+        # Refresh the guest-facing state before the slow driver staging so the
+        # assistant keeps showing progress instead of a stale "not ready".
+        if ($GuestOnly) { Publish-UsbState 'connecting' }
         if ((Get-Service libusb0 -ErrorAction SilentlyContinue) -or @(Get-LibUsbPackage).Count) {
             Write-Error -ErrorId 'ReimsUsbBusy' 'The libusb-win32 driver is already in use.'
         }
         $stagingAttempted = $true
-        $stageOutput = (& pnputil.exe /add-driver $driverInf | Out-String)
-        Write-Verbose $stageOutput
-        if ($LASTEXITCODE) { throw "Adding the signed package failed (pnputil $LASTEXITCODE)." }
+        # pnputil stages the package through DISM and can take well over a
+        # minute. Run it asynchronously and republish the guest-facing state so
+        # the assistant does not drop back to "controller not ready" mid-stage.
+        $pnputil = (Get-Command pnputil.exe -CommandType Application | Select-Object -First 1).Source
+        $stage = Start-Process -FilePath $pnputil -ArgumentList ('/add-driver "{0}"' -f $driverInf) -WindowStyle Hidden -PassThru
+        while (!$stage.HasExited) {
+            if ($GuestOnly) { Publish-UsbState 'connecting' }
+            Start-Sleep -Seconds 2
+        }
+        $stage.Refresh()
+        $stageCode = $stage.ExitCode
+        $stage.Dispose()
+        if ($stageCode) { throw "Adding the signed package failed (pnputil $stageCode)." }
         $driver = @(Get-LibUsbPackage)
         if ($driver.Count -ne 1 -or $driver[0].Driver -notmatch '^oem\d+\.inf$') {
             throw 'The staged signed package could not be uniquely identified.'
         }
         $oemInf = $driver[0].Driver
-        $sys = Join-Path (Split-Path -Parent $driver[0].OriginalFileName) 'amd64/libusb0.sys'
-        if ((Get-FileHash -LiteralPath $sys).Hash -ne (Get-FileHash -LiteralPath $originalSys).Hash) {
-            throw 'The staged driver binary differs from the catalog-verified binary.'
-        }
+        $sys = Get-StagedLibUsbSys (Get-FileHash -LiteralPath $originalSys).Hash
+        if (!$sys) { throw 'The staged driver binary differs from the catalog-verified binary.' }
+        Write-Host ("USB step: driver package ready in {0:n1}s." -f $clock.Elapsed.TotalSeconds)
         $null = & sc.exe create libusb0 type= kernel start= demand error= ignore binPath= $sys DisplayName= 'libusb-win32 1.4.0.2'
         if ($LASTEXITCODE) { throw "Creating the demand-start filter service failed (sc $LASTEXITCODE)." }
         $serviceCreated = $true
@@ -327,6 +381,7 @@ function Invoke-IPhoneCapture {
         if (!(Enable-PhoneFilter $phoneId $location[0] $filters -Initial)) { throw 'The selected device moved to another USB port.' }
         $driverState = Get-CimInstance Win32_SystemDriver -Filter "Name = 'libusb0'"
         Write-Host "Selected USB signed filter=$($driverState.State), USB/IP bus=$bus."
+        Write-Host ("USB step: device filter ready in {0:n1}s." -f $clock.Elapsed.TotalSeconds)
         $exporterArgs = @('server', "usbipd:Port=$port", 'usbipd:LoopbackOnly=true', 'usbipd:ReimsBackend=libusb-win32',
             "usbipd:ReimsPort=$bus", "usbipd:ReimsLocationPath=$($location[0])", "usbipd:ReimsDeviceIds=$($allowedDeviceIds -join ',')",
             "usbipd:ReimsOwnerPid=$PID", 'Logging:LogLevel:Default=Warning')
@@ -341,6 +396,7 @@ function Invoke-IPhoneCapture {
         if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or $listeners[0].LocalPort -ne $port) {
             throw 'The exporter is not confined to the intended loopback port.'
         }
+        Write-Host ("USB step: exporter ready in {0:n1}s." -f $clock.Elapsed.TotalSeconds)
         $phase = if ($GuestOnly) { 'connecting' } else { 'ready' }
         $publishedState = $true
         Publish-UsbState $phase
@@ -366,6 +422,7 @@ function Invoke-IPhoneCapture {
                         $routeAttempted = $true
                         $route = & $qmpScript -Command attach -SocketPath $qmpPath -Port $Port -Bus $bus | ConvertFrom-Json
                         $routeRequested = $true
+                        Write-Host ("USB step: guest attach requested in {0:n1}s." -f $clock.Elapsed.TotalSeconds)
                     } catch {
                         Write-Warning "QEMU could not attach the selected USB device. $($_.Exception.Message)"
                         $phase = 'error'
@@ -458,7 +515,10 @@ function Invoke-IPhoneCapture {
         $filterChanged = @($filters.Values | Where-Object { $_.Changed -or $_.Disabled }).Count -gt 0
         if ($serviceCreated -and !$filterChanged) {
             try {
-                $deadline = [datetime]::UtcNow.AddSeconds(6)
+                # The filter restore above usually unloads the demand-start driver
+                # within a second. Waiting longer only delays the guest-facing
+                # "ready" state, so stop it explicitly after a short grace.
+                $deadline = [datetime]::UtcNow.AddSeconds(2)
                 do {
                     $kernel = Get-CimInstance Win32_SystemDriver -Filter "Name = 'libusb0'"
                     if ($kernel.State -ne 'Running') { break }
@@ -497,7 +557,9 @@ function Invoke-IPhoneCapture {
             Write-Host ('Rollback requires attention. ' + ($cleanupErrors -join '; '))
         } elseif ($stagingAttempted) {
             $restored = Get-PnpDevice -InstanceId $phoneId -PresentOnly -ErrorAction SilentlyContinue
-            $deadline = [datetime]::UtcNow.AddSeconds(8)
+            # This wait only reports whether Windows sees the iPhone again. The
+            # session is already restored, so do not hold "ready" for long.
+            $deadline = [datetime]::UtcNow.AddSeconds(2)
             do {
                 $portable = @(Get-PnpDevice -PresentOnly -Class WPD -ErrorAction SilentlyContinue | Where-Object {
                     $_.FriendlyName -eq 'Apple iPhone' -and $_.Status -eq 'OK'
@@ -536,16 +598,23 @@ $watcher = [Threading.Mutex]::new($false, "Local\ReimsGoIPhoneGuest-$mutexId")
 $watcherHeld = $false
 try {
     # A restarted VM can reach afterStart while the previous controller is
-    # still restoring the iPhone driver. Wait for the shared state owner.
+    # still restoring the iPhone driver. Wait for the shared state owner, but
+    # keep publishing our phase so the guest shows progress rather than the
+    # assistant's "controller not ready" during the handoff.
+    $phase = if (!$supportsUsb) { 'unsupported' } elseif (!$isAdministrator) { 'permission' } else { 'ready' }
+    $nextPrepareReport = [datetime]::MinValue
     $handoffDeadline = [datetime]::UtcNow.AddSeconds(90)
     while ((Test-UsbControllerActive) -and [datetime]::UtcNow -lt $handoffDeadline) {
+        if ([datetime]::UtcNow -ge $nextPrepareReport) {
+            Publish-UsbState $phase
+            $nextPrepareReport = [datetime]::UtcNow.AddSeconds(2)
+        }
         try { $watcherHeld = $watcher.WaitOne(500) }
         catch [Threading.AbandonedMutexException] { $watcherHeld = $true }
         if ($watcherHeld) { break }
     }
     if (!$watcherHeld -or !(Test-UsbControllerActive)) { return }
 
-    $phase = if (!$supportsUsb) { 'unsupported' } elseif (!$isAdministrator) { 'permission' } else { 'ready' }
     $nextReport = [datetime]::MinValue
     while (Test-UsbControllerActive) {
         if ([datetime]::UtcNow -ge $nextReport) {

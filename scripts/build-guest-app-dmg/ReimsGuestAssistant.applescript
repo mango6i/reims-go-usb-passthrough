@@ -36,6 +36,14 @@ property updateStatus : missing value
 property updateButton : missing value
 property updateTask : missing value
 property updateLog : missing value
+-- The host asks for a disk unmount before it drops the USB/IP route, so a
+-- mounted U disk is not lost as if it was unplugged.
+property assistantHeartbeat : 0
+property ejectTask : missing value
+property ejectLog : missing value
+property ejectNonce : ""
+property ejectAnsweredLoaded : false
+property ejectAnsweredNonces : {}
 
 on run
     my showMainWindow()
@@ -529,6 +537,16 @@ on startTask(actionText, commandText)
 end startTask
 
 on idle
+    try
+        my refreshAssistantHeartbeat()
+    on error errText
+        my appendEjectLog("heartbeat failed: " & errText)
+    end try
+    try
+        my refreshEjectRequest()
+    on error errText
+        my appendEjectLog("eject request failed: " & errText)
+    end try
     my refreshUsbStatus()
     my pollUpdateCheck()
     try
@@ -564,6 +582,302 @@ on finishTask(succeeded, resultText)
     my updateUsbControls()
     my startUsbCheck()
 end finishTask
+
+on refreshAssistantHeartbeat()
+    set cocoa to current application
+    -- systemUptime is monotonic, so the 20 s throttle survives clock changes.
+    set nowSeconds to cocoa's NSProcessInfo's processInfo()'s systemUptime() as real
+    if nowSeconds < assistantHeartbeat then return
+    set assistantHeartbeat to nowSeconds + 20
+    set versionText to "1.8"
+    if bundleVersion is not missing value then set versionText to bundleVersion as text
+    set stamp to do shell script "date +%s"
+    my writeShareFile("Reims-USB-Assistant.txt", "v1 " & versionText & " " & stamp & linefeed)
+end refreshAssistantHeartbeat
+
+on refreshEjectRequest()
+    set cocoa to current application
+    if ejectTask is not missing value then
+        if (ejectTask's isRunning() as boolean) then return
+        set ejectStatus to ejectTask's terminationStatus() as integer
+        set nonceText to ejectNonce
+        set ejectTask to missing value
+        if ejectLog is not missing value then
+            (cocoa's NSFileManager's defaultManager())'s removeItemAtPath:ejectLog |error|:(missing value)
+            set ejectLog to missing value
+        end if
+        set ejectNonce to ""
+        if ejectStatus = 0 then
+            my appendEjectLog(nonceText & " ejected")
+            my sendEjectAck(nonceText, "ok")
+        else
+            my appendEjectLog(nonceText & " eject failed with status " & ejectStatus)
+            my sendEjectAck(nonceText, "busy")
+        end if
+        return
+    end if
+    set requestInfo to my readEjectRequest()
+    if requestInfo is missing value then return
+    set {nonceText, idText} to requestInfo
+    if my ejectAnswered(nonceText) then return
+    set diskName to my findPassedThroughDisk(idText)
+    if diskName is "none" then
+        my rememberEjectNonce(nonceText)
+        my appendEjectLog(nonceText & " no matching USB device")
+        my sendEjectAck(nonceText, "missing")
+    else if diskName is "" then
+        my rememberEjectNonce(nonceText)
+        my appendEjectLog(nonceText & " USB device exposes no disk media")
+        my sendEjectAck(nonceText, "ok")
+    else if diskName is not missing value then
+        my rememberEjectNonce(nonceText)
+        my appendEjectLog(nonceText & " ejecting " & diskName)
+        my startDiskUnmount(diskName, nonceText)
+    else
+        my appendEjectLog(nonceText & " disk lookup failed for " & idText)
+    end if
+end refreshEjectRequest
+
+-- ReimsShare syncs both ways every few seconds and never propagates
+-- deletions, so stale request copies can come back with fresh timestamps.
+-- Each request carries its own epoch and the newest unanswered one wins.
+on readEjectRequest()
+    set sharePath to my shareFolderPath()
+    set listingText to ""
+    try
+        set listingText to do shell script "/bin/ls -1 " & quoted form of sharePath & " 2>/dev/null | /usr/bin/grep -E '^Reims-USB-Eject-request-[0-9a-f]{32}[.]txt$'"
+    end try
+    set nowStamp to (do shell script "date +%s") as integer
+    set newestStamp to 0
+    set newestRequest to missing value
+    repeat with lineText in paragraphs of listingText
+        set nameText to lineText as text
+        set nonceText to my ejectRequestNonce(nameText)
+        if nonceText is not "" and not (my ejectAnswered(nonceText)) then
+            set requestText to missing value
+            try
+                set requestText to do shell script "cat " & quoted form of (sharePath & nameText)
+            end try
+            if requestText is not missing value then
+                set parsedRequest to my parseEjectRequest(requestText)
+                if parsedRequest is not missing value and (item 1 of parsedRequest) is nonceText then
+                    if (item 3 of parsedRequest) > newestStamp then
+                        set newestStamp to item 3 of parsedRequest
+                        set newestRequest to {nonceText, item 2 of parsedRequest}
+                    end if
+                end if
+            end if
+        end if
+    end repeat
+    if newestRequest is missing value then return missing value
+    -- Ignore requests left over from an earlier session.
+    if newestStamp < (nowStamp - 600) then return missing value
+    return newestRequest
+end readEjectRequest
+
+on ejectRequestName(nonceText)
+    return "Reims-USB-Eject-request-" & nonceText & ".txt"
+end ejectRequestName
+
+on ejectAckName(nonceText)
+    return "Reims-USB-Eject-ack-" & nonceText & ".txt"
+end ejectAckName
+
+on ejectRequestNonce(nameText)
+    set nameString to nameText as text
+    set prefixText to "Reims-USB-Eject-request-"
+    set suffixText to ".txt"
+    if (length of nameString) is not ((length of prefixText) + 36) then return ""
+    if nameString does not start with prefixText then return ""
+    if nameString does not end with suffixText then return ""
+    set nonceText to text ((length of prefixText) + 1) thru ((length of prefixText) + 32) of nameString
+    set hexChars to "0123456789abcdef"
+    repeat with i from 1 to 32
+        if hexChars does not contain (character i of nonceText) then return ""
+    end repeat
+    return nonceText
+end ejectRequestNonce
+
+on sendEjectAck(nonceText, resultText)
+    if nonceText is "" then return
+    try
+        my writeShareFile(my ejectAckName(nonceText), "v1 " & nonceText & " " & resultText & linefeed)
+        my appendEjectLog(nonceText & " answered " & resultText)
+    on error errText
+        my appendEjectLog(nonceText & " answer failed: " & errText)
+    end try
+    my removeAnsweredCopy(nonceText)
+end sendEjectAck
+
+-- The answer must stay in the share until sync uploads it; only the answered
+-- request leaves, so it cannot be re-downloaded and answered again.
+on removeAnsweredCopy(nonceText)
+    set sharePath to my shareFolderPath()
+    try
+        do shell script "cd " & quoted form of sharePath & " && rm -f " & quoted form of my ejectRequestName(nonceText) & " && /usr/bin/find . -maxdepth 1 -name 'Reims-USB-Eject-ack-*.txt' -mmin +10 -delete 2>/dev/null; exit 0"
+    end try
+end removeAnsweredCopy
+
+on ejectAnswered(nonceText)
+    if ejectAnsweredLoaded is false then my loadEjectAnswered()
+    return (ejectAnsweredNonces contains nonceText)
+end ejectAnswered
+
+on loadEjectAnswered()
+    set ejectAnsweredLoaded to true
+    set pathText to my ejectAnsweredPath()
+    try
+        set storedText to do shell script "cat " & quoted form of pathText
+        set ejectAnsweredNonces to paragraphs of storedText
+    on error
+        set ejectAnsweredNonces to {}
+    end try
+end loadEjectAnswered
+
+on rememberEjectNonce(nonceText)
+    if nonceText is "" then return
+    if ejectAnsweredLoaded is false then my loadEjectAnswered()
+    if ejectAnsweredNonces contains nonceText then return
+    set ejectAnsweredNonces to ({nonceText} & ejectAnsweredNonces)
+    if (count ejectAnsweredNonces) > 80 then set ejectAnsweredNonces to items 1 thru 80 of ejectAnsweredNonces
+    set joinedText to ""
+    repeat with itemText in ejectAnsweredNonces
+        set joinedText to joinedText & (itemText as text) & linefeed
+    end repeat
+    try
+        do shell script "printf '%s' " & quoted form of joinedText & " > " & quoted form of (my ejectAnsweredPath())
+    end try
+end rememberEjectNonce
+
+on ejectAnsweredPath()
+    set folderPath to (POSIX path of (path to application support folder from user domain)) & "ReimsUsbAssistant"
+    do shell script "mkdir -p " & quoted form of folderPath
+    return folderPath & "/answered.txt"
+end ejectAnsweredPath
+
+on appendEjectLog(logText)
+    set logPath to (POSIX path of (path to home folder)) & "Library/Logs/ReimsUsbAssistant.log"
+    set stampText to do shell script "date '+%H:%M:%S'"
+    try
+        do shell script "printf '%s\n' " & quoted form of (stampText & " " & (logText as text)) & " >> " & quoted form of logPath
+    end try
+end appendEjectLog
+
+on parseEjectRequest(requestText)
+    set trimmedText to my trimText(requestText)
+    set fields to my splitText(trimmedText, " ")
+    if (count fields) is not 4 then return missing value
+    set {protocolText, nonceText, idText, stampText} to fields
+    if protocolText is not "v1" then return missing value
+    if (length of nonceText) is not 32 then return missing value
+    set hexChars to "0123456789abcdef"
+    repeat with i from 1 to 32
+        if hexChars does not contain (character i of nonceText) then return missing value
+    end repeat
+    set idParts to my splitText(idText, ":")
+    if (count idParts) is not 2 then return missing value
+    set vidText to item 1 of idParts
+    set pidText to item 2 of idParts
+    if (length of vidText) is not 4 or (length of pidText) is not 4 then return missing value
+    repeat with i from 1 to 4
+        if hexChars does not contain (character i of vidText) then return missing value
+        if hexChars does not contain (character i of pidText) then return missing value
+    end repeat
+    set requestStamp to 0
+    try
+        set requestStamp to stampText as integer
+    on error
+        return missing value
+    end try
+    return {nonceText, idText, requestStamp}
+end parseEjectRequest
+
+on findPassedThroughDisk(idText)
+    -- system_profiler lists no USB devices inside this VM, so find-disk.sh
+    -- reads the IORegistry instead: 0 = disk name, 1 = device without media,
+    -- 2 = no device with these ids.
+    set idParts to my splitText(idText, ":")
+    if (count idParts) is not 2 then return missing value
+    set cocoa to current application
+    set uniqueId to cocoa's NSUUID's UUID()'s UUIDString() as text
+    set logPath to (cocoa's NSTemporaryDirectory() as text) & "reims-usb-find-" & uniqueId
+    set commandText to "/bin/sh " & quoted form of (resourcesPath & "find-disk.sh") & " " & quoted form of (item 1 of idParts) & " " & quoted form of (item 2 of idParts) & " >" & quoted form of logPath & " 2>/dev/null"
+    set findTask to cocoa's NSTask's launchedTaskWithLaunchPath:"/bin/sh" arguments:{"-c", commandText}
+    findTask's waitUntilExit()
+    set findStatus to findTask's terminationStatus() as integer
+    set outputText to cocoa's NSString's stringWithContentsOfFile:logPath encoding:(cocoa's NSUTF8StringEncoding) |error|:(missing value)
+    (cocoa's NSFileManager's defaultManager())'s removeItemAtPath:logPath |error|:(missing value)
+    if findStatus = 2 then return "none"
+    if findStatus = 1 then
+        -- Attached but exposing no disk media, so there is nothing to unmount.
+        return ""
+    end if
+    if findStatus is not 0 or outputText is missing value then return missing value
+    return my normalizedDiskName(outputText as text)
+end findPassedThroughDisk
+
+on normalizedDiskName(diskText)
+    -- Accept "disk4" and the volume form "disk4s2", and always return the
+    -- whole disk because diskutil eject works on the parent device.
+    set diskName to my trimText(diskText)
+    if (length of diskName) < 5 or (length of diskName) > 14 then return missing value
+    if diskName does not start with "disk" then return missing value
+    set sawPartition to false
+    repeat with i from 5 to (length of diskName)
+        set charText to character i of diskName
+        if "0123456789" does not contain charText then
+            if charText is "s" and not sawPartition and i > 5 then
+                set sawPartition to true
+            else
+                return missing value
+            end if
+        end if
+    end repeat
+    if sawPartition then
+        if "0123456789" does not contain (character (length of diskName) of diskName) then return missing value
+        repeat with i from 5 to (length of diskName)
+            if (character i of diskName) is "s" then return text 1 thru (i - 1) of diskName
+        end repeat
+    end if
+    return diskName
+end normalizedDiskName
+
+on startDiskUnmount(diskName, nonceText)
+    set cocoa to current application
+    set uniqueId to cocoa's NSUUID's UUID()'s UUIDString() as text
+    set logPath to (cocoa's NSTemporaryDirectory() as text) & "reims-usb-eject-" & uniqueId
+    set commandText to "umask 077; /bin/sh " & quoted form of (resourcesPath & "eject-disk.sh") & " " & quoted form of diskName & " >" & quoted form of logPath & " 2>&1"
+    set ejectTask to cocoa's NSTask's launchedTaskWithLaunchPath:"/bin/sh" arguments:{"-c", commandText}
+    set ejectLog to logPath
+    set ejectNonce to nonceText
+end startDiskUnmount
+
+-- AppleScriptObjC cannot call the NSHomeDirectory C function (error -1708),
+-- so resolve the home folder through Standard Additions instead.
+on shareFolderPath()
+    return (POSIX path of (path to home folder)) & "Desktop/ReimsShare/"
+end shareFolderPath
+
+on writeShareFile(fileName, payloadText)
+    set cocoa to current application
+    set sharePath to my shareFolderPath()
+    set payloadString to cocoa's NSString's stringWithString:(payloadText as text)
+    payloadString's writeToFile:(sharePath & fileName) atomically:true encoding:(cocoa's NSUTF8StringEncoding) |error|:(missing value)
+end writeShareFile
+
+on trimText(sourceText)
+    set cocoa to current application
+    set trimmedText to (cocoa's NSString's stringWithString:(sourceText as text))'s stringByTrimmingCharactersInSet:(cocoa's NSCharacterSet's whitespaceAndNewlineCharacterSet())
+    return trimmedText as text
+end trimText
+
+on splitText(sourceText, delimiterText)
+    set savedDelimiters to AppleScript's text item delimiters
+    set AppleScript's text item delimiters to delimiterText
+    set parts to text items of sourceText
+    set AppleScript's text item delimiters to savedDelimiters
+    return parts
+end splitText
 
 on showResult(titleText, resultText)
     statusLabel's setStringValue:titleText

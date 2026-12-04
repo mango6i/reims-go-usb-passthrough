@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "id": "reimscommunity.usb-passthrough",
-  "version": "0.1.0-beta.6",
+  "version": "0.1.0-beta.10",
   "name": {
     "zh-CN": "USB 直通",
     "en-US": "USB Passthrough"
   },
   "description": {
-    "zh-CN": "查看 Windows 共享的 USB 设备，将所选设备连接到正在运行的 Reims 虚拟机。",
-    "en-US": "List USB devices exported by Windows and connect the selected device to a running Reims VM."
+    "zh-CN": "选择本机 USB 设备并共享给正在运行的 Reims 虚拟机，释放后恢复 Windows 驱动。",
+    "en-US": "Share a local USB device with a running Reims VM and restore the Windows driver on release."
   },
   "license": "Apache-2.0",
   "homepage": "https://github.com/mango6i/reims-go-usb-passthrough",
@@ -31,16 +31,19 @@
       "slot": "settings.plugin",
       "title": {"zh-CN": "USB 直通", "en-US": "USB Passthrough"},
       "entry": "usb.html",
-      "height": 392
+      "height": 470
     }],
     "hooks": [
       {"event": "vm.afterStart"},
+      {"event": "vm.afterStop"},
       {"event": "vm.deleted"}
     ],
     "commands": [
       {"id": "open-author-homepage", "title": {"zh-CN": "打开作者主页", "en-US": "Open author homepage"}},
       {"id": "guest-start", "title": {"zh-CN": "准备客体助手的 iPhone 连接", "en-US": "Prepare iPhone connection in the guest"}},
       {"id": "devices", "title": {"zh-CN": "扫描共享的 USB 设备", "en-US": "Scan exported USB devices"}},
+      {"id": "local-devices", "title": {"zh-CN": "扫描本机 USB 设备", "en-US": "Scan local USB devices"}},
+      {"id": "local-start", "title": {"zh-CN": "共享本机 USB 设备并连接", "en-US": "Share a local USB device and connect it"}},
       {"id": "status", "title": {"zh-CN": "USB 直通状态", "en-US": "USB passthrough status"}},
       {"id": "attach", "title": {"zh-CN": "连接 USB 设备", "en-US": "Connect USB device"}},
       {"id": "detach", "title": {"zh-CN": "释放 USB 设备", "en-US": "Release USB device"}},

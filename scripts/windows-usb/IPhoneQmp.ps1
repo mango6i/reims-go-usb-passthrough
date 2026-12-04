@@ -2,7 +2,11 @@ param(
     [Parameter(Mandatory)][ValidateSet('supported','status','attach','detach')][string]$Command,
     [Parameter(Mandatory)][string]$SocketPath,
     [int]$Port,
-    [string]$Bus
+    [string]$Bus,
+    [ValidatePattern('^0x[0-9A-Fa-f]{4}$')][string]$Vendor = '0x05ac',
+    [int]$TimeoutMs = 8000,
+    [int]$ConnectTimeoutMs = 1800,
+    [bool]$Wait = $false
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,8 +41,8 @@ function Get-USBRoute($Reader, $Writer) {
 }
 
 try {
-    $socket.ReceiveTimeout = 8000
-    $socket.SendTimeout = 8000
+    $socket.ReceiveTimeout = $TimeoutMs
+    $socket.SendTimeout = $TimeoutMs
     $socket.Connect([Net.Sockets.UnixDomainSocketEndPoint]::new($SocketPath))
     $stream = [Net.Sockets.NetworkStream]::new($socket)
     $reader = [IO.StreamReader]::new($stream)
@@ -61,8 +65,8 @@ try {
         if (!(Invoke-Qmp $reader $writer 'query-status').running) { throw 'The existing VM is not running.' }
         Invoke-Qmp $reader $writer 'device_add' @{
             driver='usb-ip'; id=$id; bus='xhci.0'; host='127.0.0.1'; 'tcp-port'=$Port; busid=$Bus;
-            vendorid=0x05ac; reconnect=$true; 'reconnect-delay'=800; wait=$false;
-            'guest-reset'=$false; 'connect-timeout'=1800
+            vendorid=[Convert]::ToInt32($Vendor, 16); reconnect=$true; 'reconnect-delay'=800; wait=$Wait;
+            'guest-reset'=$false; 'connect-timeout'=$ConnectTimeoutMs
         } | Out-Null
         $route = Get-USBRoute $reader $writer
     }

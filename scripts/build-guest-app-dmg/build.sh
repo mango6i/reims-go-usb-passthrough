@@ -31,7 +31,7 @@ resources="$app/Contents/Resources/ReimsScripts"
 mkdir "$resources"
 # Carry only redistributable scripts. Install uses the selected VM's existing
 # config or REIMSTOOLS at run time.
-cp "$src/guest-tools.sh" "$src/Install-Reims-Tools.command" "$app_src/diagnose.sh" "$app_src/iphone-session.sh" "$app_src/check-update.sh" "$resources/"
+cp "$src/guest-tools.sh" "$src/Install-Reims-Tools.command" "$app_src/diagnose.sh" "$app_src/iphone-session.sh" "$app_src/check-update.sh" "$app_src/eject-disk.sh" "$app_src/find-disk.sh" "$resources/"
 cp "$src/LICENSE.txt" "$image/"
 ln -s /Applications "$image/Applications"
 
@@ -59,8 +59,8 @@ if /usr/bin/plutil -extract CFBundleIconName raw "$app/Contents/Info.plist" >/de
     /usr/bin/plutil -remove CFBundleIconName "$app/Contents/Info.plist"
 fi
 /usr/bin/plutil -replace CFBundleIconFile -string applet.icns "$app/Contents/Info.plist"
-/usr/bin/plutil -replace CFBundleShortVersionString -string 1.6 "$app/Contents/Info.plist"
-/usr/bin/plutil -replace CFBundleVersion -string 7 "$app/Contents/Info.plist"
+/usr/bin/plutil -replace CFBundleShortVersionString -string 1.8 "$app/Contents/Info.plist"
+/usr/bin/plutil -replace CFBundleVersion -string 9 "$app/Contents/Info.plist"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --strict "$app"
 /usr/bin/hdiutil create -quiet -format UDZO -volname 'USB直通助手' -srcfolder "$image" "$stage/guest.dmg"

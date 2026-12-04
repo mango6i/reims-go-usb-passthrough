@@ -25,13 +25,15 @@ if ($tool.PSIsContainer -or $tool.Extension -ne '.exe' -or $pwsh.Name -ne 'pwsh.
 $privateData = Join-Path $root 'plugins/data/reimscommunity.usb-passthrough'
 $null = New-Item -ItemType Directory -Path $privateData -Force
 $controller = Join-Path $PSScriptRoot 'Start-ReimsIPhoneUsb.ps1'
+$local = Join-Path $PSScriptRoot 'Start-ReimsLocalUsb.ps1'
 $qmp = Join-Path $PSScriptRoot 'IPhoneQmp.ps1'
-$hashes = (Get-FileHash -LiteralPath $controller,$qmp).Hash
-$controllerDir = Join-Path $privateData ("controller-$($hashes[0].Substring(0,12))-$($hashes[1].Substring(0,12))")
+$hashes = (Get-FileHash -LiteralPath $controller,$local,$qmp).Hash
+$controllerDir = Join-Path $privateData ("controller-$($hashes[0].Substring(0,12))-$($hashes[1].Substring(0,12))-$($hashes[2].Substring(0,12))")
 $null = New-Item -ItemType Directory -Path $controllerDir -Force
-Copy-Item -LiteralPath $controller,$qmp -Destination $controllerDir
+Copy-Item -LiteralPath $controller,$local,$qmp -Destination $controllerDir
 $profile = [ordered]@{
     Controller = Join-Path $controllerDir 'Start-ReimsIPhoneUsb.ps1'
+    LocalController = Join-Path $controllerDir 'Start-ReimsLocalUsb.ps1'
     PowerShell = $pwsh.FullName
     Exporter = $tool.FullName
     SignedDriver = $driver.FullName

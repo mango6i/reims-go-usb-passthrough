@@ -4,7 +4,7 @@
 
 ## 首次配置一键连接
 
-1. **装内核和插件。** 正常关闭虚拟机。在 Windows 的 Reims-Go 打开「内核 → 导入运行时包」，选 `reims-runtime-win-x64-2df30ff-usb2.zip`，点「使用」并核对当前运行时。再打开「插件 → 导入插件」，选择 `0.1.0-beta.6` ZIP，核对 SHA-256 后启用「USB 直通」。[内核构建](#构建-usb-运行时-2df30ff-usb2) · [下载插件](https://github.com/mango6i/reims-go-usb-passthrough/releases/tag/usb-plugin-v0.1.0-beta.6)
+1. **装内核和插件。** 正常关闭虚拟机。在 Windows 的 Reims-Go 打开「内核 → 导入运行时包」，选 `reims-runtime-win-x64-2df30ff-usb2.zip`，点「使用」并核对当前运行时。再打开「插件 → 导入插件」，选择 `0.1.0-beta.10` ZIP，核对 SHA-256 后启用「USB 直通」。[内核构建](#构建-usb-运行时-2df30ff-usb2) · [下载插件](https://github.com/mango6i/reims-go-usb-passthrough/releases/tag/usb-plugin-v0.1.0-beta.10)
 2. **准备 Windows 组件。** 安装官方 usbipd-win 用于查询 Windows USB 设备，再按下文构建本项目的配套导出端，用来接管手机。解压 libusb-win32 1.4.0.2 的官方签名包，保留 `bin` 目录及其中的 `libusb0.inf`、`libusb0.cat` 和 `amd64/libusb0.sys`。[官方 usbipd-win](https://github.com/dorssel/usbipd-win/releases) · [构建配套导出端](#构建-usbip-导出端) · [签名驱动包](https://github.com/mcuee/libusb-win32/releases/tag/release_1.4.0.2)
 3. **填写配置。** 在解压后的项目源码目录打开 PowerShell 7，把下面命令中的名字和路径换成自己的。路径保留引号。控制器会在 USB 会话期间临时为选中的手机使用签名驱动。
 
@@ -26,11 +26,13 @@
 
 4. **启动原来的虚拟机。** 配置命令执行成功后会显示 `iphone-虚拟机名.json` 的路径。以管理员身份打开 Reims-Go，启动刚配置的虚拟机，再按「首次打开 macOS 助手」操作。如果 Windows 手机管理软件正在使用 iPhone，先退出该软件。用完在虚拟机助手点「释放 iPhone」，等设备从助手列表消失，Windows 就可以重新接管。
 
+配置同时在本机留下一份控制器副本，面板的「扫描本机设备」和「共享并连接」用它启动临时导出端。共享 U 盘等设备同样需要管理员权限；拔线或释放后，控制器停止导出端并把设备交回 Windows 原驱动。
+
 ### 更新已有的 USB 直通配置
 
 1. 手机已接入时先点「释放 iPhone」，再正常关闭虚拟机。如果虚拟机已挂起，先用原来的内核恢复，再正常关机。
 2. 在「内核」导入 `2df30ff-usb2` 并点「使用」。保留旧内核。备份数据目录下的 `plugins/data/reimscommunity.usb-passthrough/iphone-虚拟机名.json`，例如 `iphone-macos-tahoe.json`。
-3. 运行新版 `scripts/windows-usb/Set-ReimsIPhoneUsbProfile.ps1`，使用原来的虚拟机名、导出端和签名驱动路径。这一步会更新同一台虚拟机使用的控制器。用管理员权限打开 Reims-Go，启动原虚拟机，在助手顶部核对控制器状态。已装当前 `beta.6` 插件和 `v1.6` 助手时可以继续使用。
+3. 运行新版 `scripts/windows-usb/Set-ReimsIPhoneUsbProfile.ps1`，使用原来的虚拟机名、导出端和签名驱动路径。这一步会更新同一台虚拟机使用的控制器，同时复制本机设备控制器 `Start-ReimsLocalUsb.ps1`。用管理员权限打开 Reims-Go，启动原虚拟机，在助手顶部核对控制器状态。已装当前 `beta.10` 插件和 `v1.8` 助手时可以继续使用。
 
 **回退。** 释放手机并正常关机。在「内核」选回升级前的运行时，再换回刚备份的 `iphone-虚拟机名.json`，然后启动同一台虚拟机。
 
@@ -38,7 +40,7 @@
 
 ### 首次打开 macOS 助手
 
-1. 在 macOS 虚拟机中打开 `Reims-USB-Passthrough-Assistant-1.6.dmg`，把「USB直通助手」拖到「应用程序」，再从「应用程序」打开。已有旧款「Reims Guest Assistant」时，先退出旧助手。
+1. 在 macOS 虚拟机中打开 `Reims-USB-Passthrough-Assistant-1.8.dmg`，把「USB直通助手」拖到「应用程序」，再从「应用程序」打开。已有旧款「Reims Guest Assistant」时，先退出旧助手。
 2. 点「打开共享目录」。能打开 `ReimsShare` 就继续下一步。打不开时，在 Windows 的 Reims-Go「插件」页启用「Guest Tools 传输服务」，在这台虚拟机的设置中启用「共享文件夹」，然后用虚拟机菜单「挂载 Guest Tools」。在 macOS 看到 `REIMSTOOLS` 后，回助手点「安装或修复 Guest Tools」，再检查共享目录。安装好后可以在 Windows 和 macOS 之间复制文本和截图，也可以通过 `ReimsShare` 传文件。
 3. 点「检查 USB 与网络」。看到「可在此连接插到 Windows 主机的 iPhone」后，就可以连接手机。[带箭头的连接步骤](../README.md#日常连接)
 
@@ -77,7 +79,7 @@ Copy-Item -LiteralPath "$source/scripts/build-usb-plugin.ps1" -Destination "$bas
 
 New-Item -ItemType Directory -Path "$source/dist" -Force | Out-Null
 & "$base/scripts/build-usb-plugin.ps1" -ReimsGoExe 'D:\Reims-Go\reims-go.exe' `
-  -OutputPath "$source/dist/reimscommunity.usb-passthrough-0.1.0-beta.6.zip"
+  -OutputPath "$source/dist/reimscommunity.usb-passthrough-0.1.0-beta.10.zip"
 ```
 
 使用 `reims-go.exe plugin doctor <ZIP路径>` 扫描生成的 ZIP。插件依赖 Reims-Go 上游 SDK 及 QMP 客户端。
@@ -88,7 +90,7 @@ New-Item -ItemType Directory -Path "$source/dist" -Force | Out-Null
 
 ```sh
 sh scripts/build-guest-app-dmg/build.sh /path/to/guest-tools-inputs \
-  "$HOME/Desktop/Reims-USB-Passthrough-Assistant-1.6.dmg"
+  "$HOME/Desktop/Reims-USB-Passthrough-Assistant-1.8.dmg"
 ```
 
 构建使用 macOS 自带的 AppleScript 编译器、`sips`、`iconutil`、`codesign` 和 `hdiutil`。本次发布包使用临时签名。公开发行者可以按 Apple 的 Developer ID 和公证流程签名。[Apple 公证文档](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
@@ -183,4 +185,4 @@ bash scripts/build-qbridge-runtime.sh /path/to/reims-vgpu /path/to/qbridge /path
 
 ## 发布助手更新
 
-以助手版本建立正式 Release。应用从此仓库的 `releases/latest` 读取以 `v1.6` 一类格式标识的最新正式版。助手 DMG 需命名为 `Reims-USB-Passthrough-Assistant-<版本>.dmg`，作为 Release 附件上传。预发布、草稿和版本较旧的包不会触发更新。GitHub 提供的附件 SHA-256 和文件大小用于下载校验。[GitHub Release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
+以助手版本建立正式 Release。应用从此仓库的 `releases/latest` 读取以 `v1.8` 一类格式标识的最新正式版。助手 DMG 需命名为 `Reims-USB-Passthrough-Assistant-<版本>.dmg`，作为 Release 附件上传。预发布、草稿和版本较旧的包不会触发更新。GitHub 提供的附件 SHA-256 和文件大小用于下载校验。[GitHub Release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)

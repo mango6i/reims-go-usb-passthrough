@@ -13,6 +13,8 @@
 3. **在虚拟机访达里确认**。助手的「已连接的 USB 设备」出现手机后，打开访达，在左侧「位置」点 iPhone。出现配对提示时，在访达和手机上按提示点「信任」。[Apple 的信任操作说明](https://support.apple.com/zh-cn/109054)
 4. **用完交回 Windows**。在助手中点「释放 iPhone」，等手机从列表消失，再拔线或在 Windows 打开手机管理软件。
 
+U 盘等本机设备也可以在 Reims-Go 面板共享：选择虚拟机，点「扫描本机设备」，选设备后点「共享并连接」；会话结束点「释放」，设备回到 Windows。释放时虚拟机内的助手先弹出磁盘，磁盘仍被占用就中止并提示。同一时间只能有一个 USB 会话，正在使用 iPhone 时先释放 iPhone。插件版本需要 `0.1.0-beta.10` 或更新，助手需要 `1.8` 或更新。
+
 ![在 USB直通助手上方连接或释放 iPhone，连接后下方显示设备列表](docs/images/assistant-controls.svg)
 
 刚打开助手时，可以先点「检查 USB 与网络」读取当前状态。窗口顶部出现「可在此连接插到 Windows 主机的 iPhone」就可以点「连接 iPhone」。
@@ -23,8 +25,8 @@
 | --- | --- | --- |
 | Reims-Go Windows 客户端 | v0.2.12（验证版本） | [官方发布](https://github.com/Nwflower/Reims-Go/releases/tag/v0.2.12)，在 Windows 管理虚拟机 |
 | Windows x64 USB 运行时（内核） | `2df30ff-usb2` | 生成 `reims-runtime-win-x64-2df30ff-usb2.zip`，从「内核」导入。[构建步骤](docs/build.md#构建-usb-运行时-2df30ff-usb2) |
-| Windows USB 直通插件 | `0.1.0-beta.6` | [下载插件 ZIP](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/usb-plugin-v0.1.0-beta.6/reimscommunity.usb-passthrough-0.1.0-beta.6.zip) · [SHA-256](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/usb-plugin-v0.1.0-beta.6/SHA256SUMS.txt)，从「插件」导入 |
-| macOS USB直通助手 | `1.6` | [下载助手 DMG](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/v1.6/Reims-USB-Passthrough-Assistant-1.6.dmg) · [SHA-256](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/v1.6/SHA256SUMS.txt)，在 macOS 虚拟机内安装 |
+| Windows USB 直通插件 | `0.1.0-beta.10` | [下载插件 ZIP](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/usb-plugin-v0.1.0-beta.10/reimscommunity.usb-passthrough-0.1.0-beta.10.zip) · [SHA-256](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/usb-plugin-v0.1.0-beta.10/SHA256SUMS.txt)，从「插件」导入 |
+| macOS USB直通助手 | `1.8` | [下载助手 DMG](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/v1.8/Reims-USB-Passthrough-Assistant-1.8.dmg) · [SHA-256](https://github.com/mango6i/reims-go-usb-passthrough/releases/download/v1.8/SHA256SUMS.txt)，在 macOS 虚拟机内安装 |
 | Windows 手机接管组件 | 首次配置时准备 | USB/IP 导出端和已签名的 USB 驱动，用来把选定的手机交给虚拟机。[获取并配置](docs/build.md#首次配置一键连接) |
 
 `2df30ff-usb2` 由本项目基于官方 `2df30ff` 重编，加入 QBridge 的 `usb-ip` 支持，并保留 WHPX 和 Reims vGPU。此版本修复 USB 断开时的请求清理及重枚举时的描述符刷新。QBridge 整库的再分发许可待确认，包含该库的运行时 ZIP 由使用者通过本仓库提供的脚本和补丁在本地构建。
@@ -34,7 +36,7 @@
 ## 1. 在 Windows 准备 USB 直通
 
 1. **导入内核。** 正常关闭这台虚拟机。在 Reims-Go 左侧打开「内核 → 导入运行时包」，选择文件名带 `2df30ff-usb2` 的运行时 ZIP，再点「使用」。核对页面写的是「当前运行时 `2df30ff-usb2`」。如果虚拟机处于挂起状态，先用原运行时恢复，再正常关机。
-2. **导入插件。** 打开 Reims-Go 左侧「插件」，点右上角「导入插件」，选择文件名带 `beta.6` 的插件 ZIP。核对 SHA-256 后启用「USB 直通」。
+2. **导入插件。** 打开 Reims-Go 左侧「插件」，点右上角「导入插件」，选择文件名带 `beta.10` 的插件 ZIP。核对 SHA-256 后启用「USB 直通」。
 3. **为这台虚拟机配置一次手机接管。** 准备 Windows 导出端和已签名的 USB 驱动，运行 `Set-ReimsIPhoneUsbProfile.ps1`。配置时填的是现有虚拟机的名字。然后以管理员身份运行 Reims-Go，启动这台虚拟机。[配置命令和每一项怎么填](docs/build.md#首次配置一键连接)
 
 已经用过 USB 直通的话，按更新流程同时切换内核和刷新控制器脚本。[升级或回退](docs/build.md#更新已有的-usb-直通配置)
@@ -43,7 +45,7 @@
 
 ## 2. 在虚拟机连接、释放和检查更新
 
-1. **安装助手。** 在 macOS 虚拟机打开 `Reims-USB-Passthrough-Assistant-1.6.dmg`，把「USB直通助手」拖到「应用程序」，再从访达的「应用程序」打开。版本号显示在窗口主标题旁。
+1. **安装助手。** 在 macOS 虚拟机打开 `Reims-USB-Passthrough-Assistant-1.8.dmg`，把「USB直通助手」拖到「应用程序」，再从访达的「应用程序」打开。版本号显示在窗口主标题旁。
 2. **确认共享目录。** 点助手里的「打开共享目录」。如果能打开 `ReimsShare`，就可以按日常连接操作。如果打不开，按首次打开助手的步骤安装或修复 Guest Tools。它负责共享文件夹、剪贴板和助手与 Windows 之间的连接请求。[首次打开助手](docs/build.md#首次打开-macos-助手)
 3. **更新助手。** 打开助手时会检查一次，也可点右下角「检查更新」。新版 DMG 校验后保存到虚拟机桌面。打开新 DMG，拖入「应用程序」替换后重新打开。Windows 插件和 USB 内核在 Reims-Go 里更新。[更新已有安装](docs/build.md#更新已有的-usb-直通配置)
 4. **登录时打开。** 勾选「登录时自动启动」，下次登录虚拟机的 macOS 后会自动打开助手。
@@ -67,6 +69,8 @@
 `2df30ff-usb2` 已通过运行时导入、WHPX 启动和模拟 USB 测试，覆盖控制传输、批量传输、零长度包、STALL、取消请求、复位及重新枚举。Windows 控制器在模拟环境中通过了同一物理端口的普通、Recovery 和 DFU 模式切换检查。新运行时上的访达、Xcode、Recovery/DFU、IPSW 刷机、备份恢复和 LLDB 调试仍待实机验收。
 
 在已有 macOS 虚拟机中，已用 `2df30ff-usb2` 确认助手连接请求能传到 Windows，未插手机时能收到明确提示。也实测了 Windows 与 macOS 的文本双向复制粘贴，以及通过 `ReimsShare` 读写同一份文件。
+
+面板共享本机设备（如 U 盘）已通过设备枚举、参数校验和控制器权限路径的自动检查，接入与释放的真机记录待补充。
 
 ## 常见连接问题
 

@@ -12,17 +12,19 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type iphoneHostProfile struct {
-	Controller   string
-	Exporter     string
-	SignedDriver string
-	DotNetRoot   string
-	PowerShell   string
+	Controller      string
+	LocalController string
+	Exporter        string
+	SignedDriver    string
+	DotNetRoot      string
+	PowerShell      string
 }
 
-func (p *usbPlugin) startGuestController(ctx context.Context, vm vmLocation, vmPID int) (int, error) {
+func (p *usbPlugin) startGuestController(ctx context.Context, vm vmLocation, vmPID int, adopt bool) (int, error) {
 	profile, err := readIPhoneProfile(filepath.Dir(vm.preferencePath), vm.name)
 	if err != nil || profile == nil {
 		return 0, err
@@ -47,6 +49,13 @@ func (p *usbPlugin) startGuestController(ctx context.Context, vm vmLocation, vmP
 		if err != nil || status.Running {
 			return running.pid, err
 		}
+	}
+
+	// A controller started before a plugin reload keeps heartbeating into the
+	// shared session file. Reuse it instead of spawning a duplicate that would
+	// trip the controller's single-session mutex and waste a startup.
+	if adopt && guestStandbyActive(vm) {
+		return 0, nil
 	}
 
 	powershell := profile.PowerShell
@@ -97,6 +106,33 @@ type hostController struct {
 	pid   int
 }
 
+// guestStandbyActive reports whether a controller for this VM is still
+// heartbeating into the shared ReimsShare session file. The standby and the
+// capture loop republish every few seconds, so a recent timestamp on the host
+// clock means a controller is alive even after the plugin process reloaded.
+func guestStandbyActive(vm vmLocation) bool {
+	path := filepath.Join(vm.dataRoot, "shared", vm.name, "Reims-iPhone-USB-session.txt")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(string(raw)))
+	if len(fields) != 4 || fields[0] != "v1" {
+		return false
+	}
+	switch fields[2] {
+	case "ready", "connecting", "connected", "waiting", "no-phone", "busy", "permission", "unsupported", "rollback", "error":
+	default:
+		return false
+	}
+	updated, err := strconv.ParseInt(fields[3], 10, 64)
+	if err != nil {
+		return false
+	}
+	delta := time.Now().Unix() - updated
+	return delta >= -40 && delta <= 40
+}
+
 func readIPhoneProfile(dataDir, vmName string) (*iphoneHostProfile, error) {
 	raw, err := os.ReadFile(filepath.Join(dataDir, "iphone-"+strings.ToLower(vmName)+".json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -111,9 +147,11 @@ func readIPhoneProfile(dataDir, vmName string) (*iphoneHostProfile, error) {
 	}
 	if !filepath.IsAbs(profile.Controller) || !strings.EqualFold(filepath.Ext(profile.Controller), ".ps1") ||
 		!filepath.IsAbs(profile.Exporter) || !filepath.IsAbs(profile.SignedDriver) ||
+		(profile.LocalController != "" && !filepath.IsAbs(profile.LocalController)) ||
+		(profile.LocalController != "" && !strings.EqualFold(filepath.Ext(profile.LocalController), ".ps1")) ||
 		(profile.PowerShell != "" && !filepath.IsAbs(profile.PowerShell)) ||
 		(profile.DotNetRoot != "" && !filepath.IsAbs(profile.DotNetRoot)) {
-		return nil, errors.New("iPhone USB: use absolute Windows paths in the profile")
+		return nil, errors.New("USB passthrough: use absolute Windows paths in the profile")
 	}
 	return &profile, nil
 }
