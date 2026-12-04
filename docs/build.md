@@ -6,6 +6,16 @@
 
 1. **装内核和插件。** 正常关闭虚拟机。在 Windows 的 Reims-Go 打开「内核 → 导入运行时包」，选 `reims-runtime-win-x64-2df30ff-usb2.zip`，点「使用」并核对当前运行时。再打开「插件 → 导入插件」，选择 `0.1.0-beta.6` ZIP，核对 SHA-256 后启用「USB 直通」。[内核构建](#构建-usb-运行时-2df30ff-usb2) · [下载插件](https://github.com/mango6i/reims-go-usb-passthrough/releases/tag/usb-plugin-v0.1.0-beta.6)
 2. **准备 Windows 组件。** 安装官方 usbipd-win 用于查询 Windows USB 设备，再按下文构建本项目的配套导出端，用来接管手机。解压 libusb-win32 1.4.0.2 的官方签名包，保留 `bin` 目录及其中的 `libusb0.inf`、`libusb0.cat` 和 `amd64/libusb0.sys`。[官方 usbipd-win](https://github.com/dorssel/usbipd-win/releases) · [构建配套导出端](#构建-usbip-导出端) · [签名驱动包](https://github.com/mcuee/libusb-win32/releases/tag/release_1.4.0.2)
+
+   安装后把 `usbipd` 服务设为手动并停止：
+
+   ```powershell
+   Set-Service usbipd -StartupType Manual
+   Stop-Service usbipd
+   ```
+
+   官方服务默认占用 3240，会和导出端冲突。控制器查询设备用的 `usbipd state` 不依赖服务运行。控制器接管时也会临时停掉没有共享设备的服务，结束后恢复。
+
 3. **填写配置。** 在解压后的项目源码目录打开 PowerShell 7，把下面命令中的名字和路径换成自己的。路径保留引号。控制器会在 USB 会话期间临时为选中的手机使用签名驱动。
 
 | 命令参数 | 怎么填 |

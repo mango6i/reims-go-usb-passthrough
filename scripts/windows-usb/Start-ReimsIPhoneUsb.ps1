@@ -236,8 +236,15 @@ function Invoke-IPhoneCapture {
     if (& $qmpScript -Command status -SocketPath $qmpPath | ConvertFrom-Json) {
         Write-Error -ErrorId 'ReimsUsbBusy' 'This VM already has a USB/IP route.'
     }
-    if ((Get-Service usbipd -ErrorAction SilentlyContinue).Status -eq 'Running' -or
-        (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
+    $stock = Join-Path $env:ProgramFiles 'usbipd-win/usbipd.exe'
+    $state = (& $stock state | ConvertFrom-Json)
+    if (@($state.Devices | Where-Object { $_.PersistedGuid -or $_.ClientIPAddress }).Count) {
+        Write-Error -ErrorId 'ReimsUsbBusy' 'The usbipd service is sharing a USB device. Stop it and retry.'
+    }
+    # The installed usbipd service keeps the default port open even when it shares
+    # nothing, so an idle one is stopped for this session just before the export.
+    $idleStockServer = (Get-Service usbipd -ErrorAction SilentlyContinue).Status -eq 'Running'
+    if (!$idleStockServer -and (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
         Write-Error -ErrorId 'ReimsUsbBusy' 'USB/IP is already in use.'
     }
     $phone = @(Get-PnpDevice -PresentOnly | Where-Object InstanceId -Match '^USB\\VID_05AC&PID_12[9AB][0-9A-F]\\')
@@ -250,8 +257,6 @@ function Invoke-IPhoneCapture {
     $location = @(Get-PhoneProperty $phoneId LocationPaths | Where-Object {
         $_ -match '^PCIROOT\([A-Fa-f0-9]+\)(?:#PCI\([A-Fa-f0-9]+\))+#USBROOT\([0-9]+\)(?:#USB\([0-9]+\))+$'
     })
-    $stock = Join-Path $env:ProgramFiles 'usbipd-win/usbipd.exe'
-    $state = (& $stock state | ConvertFrom-Json)
     $record = @($state.Devices | Where-Object InstanceId -eq $phoneId)
     if ($LASTEXITCODE -or $record.Count -ne 1 -or $location.Count -ne 1 -or
         $record[0].BusId -notmatch '^[1-9][0-9]?-[1-9][0-9]?$' -or $record[0].PersistedGuid -or $record[0].ClientIPAddress) {
@@ -291,6 +296,7 @@ function Invoke-IPhoneCapture {
     $routeRequested = $false
     $routeAttempted = $false
     $applePaused = $false
+    $usbipdStopped = $false
     $process = $null
     $oemInf = $null
     $failure = $null
@@ -327,6 +333,21 @@ function Invoke-IPhoneCapture {
         if (!(Enable-PhoneFilter $phoneId $location[0] $filters -Initial)) { throw 'The selected device moved to another USB port.' }
         $driverState = Get-CimInstance Win32_SystemDriver -Filter "Name = 'libusb0'"
         Write-Host "Selected USB signed filter=$($driverState.State), USB/IP bus=$bus."
+        if ($idleStockServer) {
+            $latest = (& $stock state | ConvertFrom-Json)
+            if (@($latest.Devices | Where-Object { $_.PersistedGuid -or $_.ClientIPAddress }).Count) {
+                throw 'The usbipd service started sharing a USB device.'
+            }
+            if ((Get-Service usbipd -ErrorAction SilentlyContinue).Status -eq 'Running') {
+                Stop-Service -Name usbipd -Force
+                $deadline = [datetime]::UtcNow.AddSeconds(8)
+                while ((Get-Service usbipd).Status -ne 'Stopped' -and [datetime]::UtcNow -lt $deadline) {
+                    Start-Sleep -Milliseconds 200
+                }
+                if ((Get-Service usbipd).Status -ne 'Stopped') { throw 'The idle usbipd service did not stop.' }
+                $usbipdStopped = $true
+            }
+        }
         $exporterArgs = @('server', "usbipd:Port=$port", 'usbipd:LoopbackOnly=true', 'usbipd:ReimsBackend=libusb-win32',
             "usbipd:ReimsPort=$bus", "usbipd:ReimsLocationPath=$($location[0])", "usbipd:ReimsDeviceIds=$($allowedDeviceIds -join ',')",
             "usbipd:ReimsOwnerPid=$PID", 'Logging:LogLevel:Default=Warning')
@@ -436,6 +457,12 @@ function Invoke-IPhoneCapture {
                 $process.Kill()
                 if (!$process.WaitForExit(4500)) { throw 'Timed out.' }
             } catch { $cleanupErrors.Add('Exporter shutdown: ' + $_.Exception.Message) }
+        }
+        if ($usbipdStopped) {
+            try {
+                Start-Service -Name usbipd
+                Write-Host "Windows usbipd service: $((Get-Service usbipd).Status)."
+            } catch { $cleanupErrors.Add('usbipd service restore: ' + $_.Exception.Message) }
         }
         foreach ($instanceId in $filters.Keys) {
             $saved = $filters[$instanceId]
