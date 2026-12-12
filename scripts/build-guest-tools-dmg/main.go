@@ -32,8 +32,10 @@ func build(dmgTool, output, licensePath string) error {
 	if !strings.EqualFold(filepath.Ext(output), ".dmg") {
 		return fmt.Errorf("output must end in .dmg")
 	}
-	if _, err := os.Stat(output); !os.IsNotExist(err) {
-		return fmt.Errorf("output must be a new file: %s", output)
+	if _, err := os.Lstat(output); err == nil {
+		return fmt.Errorf("output must be a new file: %s: %w", output, os.ErrExist)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check output: %w", err)
 	}
 	license, err := os.ReadFile(licensePath)
 	if err != nil {
@@ -71,7 +73,12 @@ func build(dmgTool, output, licensePath string) error {
 	if !bytes.Equal(want, got) {
 		return fmt.Errorf("UDIF round trip changed the disk image")
 	}
-	return os.Rename(candidate, output)
+	// Staging is on the output volume. Linking atomically publishes a complete
+	// file without replacing a DMG created after our initial check.
+	if err := os.Link(candidate, output); err != nil {
+		return fmt.Errorf("publish DMG without replacing an existing file: %w", err)
+	}
+	return nil
 }
 
 func main() {
