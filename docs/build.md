@@ -93,6 +93,8 @@ sh scripts/build-guest-app-dmg/build.sh /path/to/guest-tools-inputs \
 
 构建使用 macOS 自带的 AppleScript 编译器、`sips`、`iconutil`、`codesign` 和 `hdiutil`。本次发布包使用临时签名。公开发行者可以按 Apple 的 Developer ID 和公证流程签名。[Apple 公证文档](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
+请使用支持硬链接的卷和未占用的输出路径。校验完成后，构建脚本会在同一卷上创建硬链接；若同名文件、目录或符号链接已存在（包括构建期间出现的），或文件系统不支持硬链接，构建会失败，不覆盖原有内容。可运行 `sh scripts/build-guest-app-dmg/build_test.sh` 做离线回归（需要 Node.js，使用模拟工具，不实际签名或创建磁盘映像）。
+
 ## 构建 USB/IP 导出端
 
 使用 Windows x64，安装 [usbipd-win 源码所要求的 .NET SDK](https://github.com/dorssel/usbipd-win/blob/26ee9494d1d356e5f602dc4f0ddcbbcf7b1463b8/global.json)。从本仓库根目录执行：

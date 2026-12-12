@@ -12,7 +12,7 @@ case "$out" in
     *.dmg) ;;
     *) echo "Output must end in .dmg" >&2; exit 2 ;;
 esac
-if [ -e "$out" ]; then
+if [ -e "$out" ] || [ -L "$out" ]; then
     echo "Output already exists: $out" >&2
     exit 2
 fi
@@ -65,6 +65,19 @@ fi
 /usr/bin/codesign --verify --strict "$app"
 /usr/bin/hdiutil create -quiet -format UDZO -volname 'USB直通助手' -srcfolder "$image" "$stage/guest.dmg"
 /usr/bin/hdiutil verify "$stage/guest.dmg"
-mv "$stage/guest.dmg" "$out"
+# The preliminary check cannot protect against a second build finishing
+# first. Link the verified image to the exact destination on the same volume.
+# Never fall back to replacing an existing file or moving into a directory.
+if ! /usr/bin/osascript -l JavaScript -e '
+ObjC.import("Foundation");
+function run(args) {
+    if (!$.NSFileManager.defaultManager.linkItemAtPathToPathError(args[0], args[1], null)) {
+        throw Error("Could not link the verified image");
+    }
+}
+' "$stage/guest.dmg" "$out_dir/${out##*/}"; then
+    echo "Could not save the DMG. Choose an unused path on a volume supporting hard links: $out" >&2
+    exit 1
+fi
 printf '%s\n' "$out"
 
