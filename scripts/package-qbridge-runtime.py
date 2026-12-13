@@ -61,6 +61,12 @@ def package(args):
     for name, expected in manifest["sha256"].items():
         if sha256(args.base / name) != expected.lower():
             raise ValueError(f"Base runtime file failed its SHA-256 check: {name}")
+    # Never treat the official Wire 2 sub-runtime as a third-party USB build.
+    # Reims-Go v0.3.0 verifies this bundle only for stock runtime identities.
+    if base_id == "c3f4008":
+        if (sha256(base_manifest) != "e2f810d010926d574fdf7392f2f2879543f43340ea25bf633a0c5cc8a247f1cd"
+                or args.release_id != "c3f4008-usb1" or not args.reims_release_source):
+            raise ValueError("Expected the pinned c3f4008 runtime and candidate ID")
     required_files = [
         args.runtime / "bin/qemu-system-x86_64.exe",
         args.runtime / "bin/libqbridge.dll",
@@ -71,10 +77,19 @@ def package(args):
         required_files.extend((
             args.reims_release_source / "README.md",
             args.runtime / "bin/reims-vgpu-compile.exe",
-            args.runtime / "bin/libfdt-1.dll",
-            args.runtime / "licenses/MSYS2-dtc-GPL.txt",
-            args.runtime / "licenses/MSYS2-dtc-package.txt",
         ))
+        if base_id == "c3f4008":
+            required_files.extend((
+                args.base / "qemu/bin/libfdt-1.dll",
+                args.base / "qemu/bin/libusbredirparser-1.dll",
+                args.base / "licenses/msys2/dtc/GPL",
+            ))
+        else:
+            required_files.extend((
+                args.runtime / "bin/libfdt-1.dll",
+                args.runtime / "licenses/MSYS2-dtc-GPL.txt",
+                args.runtime / "licenses/MSYS2-dtc-package.txt",
+            ))
     else:
         required_files.append(args.runtime / "bin/share/kvmvapic.bin")
     for required in required_files:
@@ -97,16 +112,31 @@ def package_contents(args, output, manifest, base_manifest):
     bundle_name = f"reims-runtime-win-x64-{args.release_id}"
     source_name = f"reims-runtime-src-{args.release_id}.tar.gz"
     stage = output / bundle_name
-    shutil.copytree(args.base, stage)
+    candidate = manifest["commit"] == "c3f4008"
+    if candidate:
+        def omit_wire2(folder, names):
+            return {"wire2"} if Path(folder) == args.base / "compat" else set()
+
+        shutil.copytree(args.base, stage, ignore=omit_wire2)
+        manifest["capabilities"].remove("bundled-wire2-rollback-v1")
+        manifest["compatibility"].pop("wire2")
+        if not manifest["compatibility"]:
+            del manifest["compatibility"]
+    else:
+        shutil.copytree(args.base, stage)
     shutil.copytree(args.runtime / "bin", stage / "qemu/bin", dirs_exist_ok=True)
     if args.reims_release_source:
-        shutil.copytree(args.runtime / "licenses", stage / "licenses", dirs_exist_ok=True)
+        if candidate:
+            dtc_notice = "libfdt-1.dll and its license are unchanged from the official base.\n\n"
+        else:
+            shutil.copytree(args.runtime / "licenses", stage / "licenses", dirs_exist_ok=True)
+            dtc_notice = ("The added libfdt-1.dll comes from the MSYS2 CLANG64 dtc package. "
+                          "See licenses/MSYS2-dtc-package.txt and licenses/MSYS2-dtc-GPL.txt.\n\n")
         with (stage / "NOTICE.md").open("a", encoding="utf-8") as notice:
             notice.write(
                 "\n## Local QBridge USB runtime\n\n"
-                "The added libfdt-1.dll comes from the MSYS2 CLANG64 dtc package. "
-                "See licenses/MSYS2-dtc-package.txt and licenses/MSYS2-dtc-GPL.txt.\n\n"
-                "This build is for local use. The QBridge adapter declares MIT. "
+                + dtc_notice
+                + "This build is for local use. The QBridge adapter declares MIT. "
                 "The license for redistribution of the whole QBridge library is unverified.\n"
             )
     else:
@@ -130,9 +160,14 @@ def package_contents(args, output, manifest, base_manifest):
         for path in files_under(stage / "patches"):
             bundle.add(path, "patches/" + path.name, recursive=False)
         bundle.add(base_manifest, "base-runtime-manifest.json", recursive=False)
-        build_script = (
-            "build-usb-runtime-2df30ff.sh" if args.reims_release_source else "build-qbridge-runtime.sh"
-        )
+        if candidate:
+            build_script = "build-usb-runtime.sh"
+            for path in ("docs/usb-runtime.md", "scripts/unpack-usb-runtime.py"):
+                bundle.add(project / path, path, recursive=False)
+        elif args.reims_release_source:
+            build_script = "build-usb-runtime-2df30ff.sh"
+        else:
+            build_script = "build-qbridge-runtime.sh"
         bundle.add(Path(__file__), "scripts/package-qbridge-runtime.py", recursive=False)
         bundle.add(project / "scripts" / build_script, f"scripts/{build_script}", recursive=False)
         for path in ("docs/build.md", "LICENSE", "NOTICE.md"):
