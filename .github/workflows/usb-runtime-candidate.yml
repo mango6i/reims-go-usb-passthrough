@@ -1,0 +1,117 @@
+name: Validate Windows USB runtime candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['compat/reims-*-usb*']
+    paths:
+      - '.github/workflows/usb-runtime-candidate.yml'
+      - 'scripts/*usb-runtime*'
+      - 'scripts/package-qbridge-runtime.py'
+      - 'tests/usb_candidate_test.go'
+      - 'patches/**'
+      - 'plugins/usb-passthrough/**'
+      - 'internal/qmp/**'
+      - 'scripts/windows-usb/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usb-runtime-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: Nwflower/Reims-Go
+          ref: 80561fbb5b5a5cf563220ce20f8b15dc32ffcf2c
+          path: reims-go-build
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: reims-go-build/go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+
+      - name: Test Windows sidecar and inspect plugin with Reims-Go v0.3.0
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($script in (Get-ChildItem -Path scripts/windows-usb/*.ps1)) {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          }
+          $cli = Join-Path $env:RUNNER_TEMP 'reims-go-v0.3.0-windows-amd64.exe'
+          Invoke-WebRequest -Uri 'https://github.com/Nwflower/Reims-Go/releases/download/v0.3.0/reims-go-v0.3.0-windows-amd64.exe' -OutFile $cli
+          if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -ne
+              '8d111673ec25f7fe691186173c9e4a093435727120aea28bae9b579db79db093') {
+            throw 'Unexpected Reims-Go executable digest'
+          }
+          New-Item -ItemType Directory -Force -Path 'reims-go-build/plugins' | Out-Null
+          Copy-Item -LiteralPath plugins/usb-passthrough -Destination reims-go-build/plugins -Recurse
+          Copy-Item -LiteralPath internal/qmp/usbip.go -Destination reims-go-build/internal/qmp
+          Copy-Item -LiteralPath scripts/build-usb-plugin.ps1 -Destination reims-go-build/scripts
+          Copy-Item -LiteralPath tests/usb_candidate_test.go -Destination reims-go-build/internal/runtime
+          Push-Location reims-go-build
+          try {
+            go test -count=2 ./plugins/usb-passthrough ./internal/qmp
+            if ($LASTEXITCODE -ne 0) { throw 'Windows tests failed' }
+          } finally { Pop-Location }
+          $pkg = Join-Path $env:RUNNER_TEMP 'usb-candidate.zip'
+          & ./reims-go-build/scripts/build-usb-plugin.ps1 -ReimsGoExe $cli -OutputPath $pkg
+          $env:REIMS_GO_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'isolated-plugin-check'
+          $result = & $cli plugin doctor --json $pkg | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'Plugin doctor failed' }
+          $doctor = $result | ConvertFrom-Json
+          $manifest = Get-Content plugins/usb-passthrough/plugin.json -Raw | ConvertFrom-Json
+          if (!$doctor.passed -or $doctor.hard_blocked -or $doctor.plugin_id -ne $manifest.id -or
+              $doctor.version -ne $manifest.version) { throw 'Plugin identity or validation failure' }
+
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
+        with:
+          msystem: CLANG64
+          path-type: inherit
+          update: true
+          install: >-
+            git curl diffutils make tar zstd
+            mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-pkgconf mingw-w64-clang-x86_64-meson
+            mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-glib2
+            mingw-w64-clang-x86_64-pixman mingw-w64-clang-x86_64-libslirp
+            mingw-w64-clang-x86_64-gtk3 mingw-w64-clang-x86_64-libusb
+            mingw-w64-clang-x86_64-usbredir mingw-w64-clang-x86_64-gnutls
+            mingw-w64-clang-x86_64-dtc mingw-w64-clang-x86_64-spice-protocol
+            mingw-w64-clang-x86_64-zstd mingw-w64-clang-x86_64-libva
+            mingw-w64-clang-x86_64-mesa
+      - name: Build pinned community runtime and check both USB backends
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          rustup toolchain install --profile minimal nightly-2026-11-03-x86_64-pc-windows-gnullvm
+          work=$(cygpath -u "$RUNNER_TEMP")/usb-build
+          bash scripts/build-usb-runtime.sh "$work"
+          cd "$work/dist"
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # Exercise the real importer under t.TempDir. No VM, driver, release or artifact upload.
+      - name: Check ZIP import and rollback isolation against v0.3.0
+        shell: pwsh
+        working-directory: reims-go-build
+        run: |
+          $env:USB_TEST_ZIP = Join-Path $env:RUNNER_TEMP 'usb-build/dist/reims-runtime-win-x64-c3f4008-usb1.zip'
+          go test -count=2 -run '^TestUSBCommunityRuntimeImport$' ./internal/runtime
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime import test failed' }

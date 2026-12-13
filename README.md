@@ -29,6 +29,8 @@
 
 `2df30ff-usb2` 由本项目基于官方 `2df30ff` 重编，加入 QBridge 的 `usb-ip` 支持，并保留 WHPX 和 Reims vGPU。此版本修复 USB 断开时的请求清理及重枚举时的描述符刷新。QBridge 整库的再分发许可待确认，包含该库的运行时 ZIP 由使用者通过本仓库提供的脚本和补丁在本地构建。
 
+开发测试：[Reims-Go v0.3.0 / c3f4008 的 USB 候选构建与回退](docs/usb-runtime.md)。候选版不替代上面的已验证组合。
+
 [下载项目源码和构建工具](https://github.com/mango6i/reims-go-usb-passthrough/archive/refs/heads/main.zip)
 
 ## 1. 在 Windows 准备 USB 直通

@@ -29,7 +29,7 @@ func (p *usbPlugin) startGuestController(ctx context.Context, vm vmLocation, vmP
 	}
 
 	if vmPID <= 0 {
-		pidBytes, err := os.ReadFile(filepath.Join(filepath.Dir(vm.qmpPath), "qemu.pid"))
+		pidBytes, err := os.ReadFile(filepath.Join(vm.vmDir, "qemu.pid"))
 		if err != nil {
 			return 0, fmt.Errorf("iPhone USB: read the running VM PID: %w", err)
 		}
@@ -67,6 +67,10 @@ func (p *usbPlugin) startGuestController(ctx context.Context, vm vmLocation, vmP
 		"-DataRoot", vm.dataRoot, "-VMName", vm.name, "-ExpectedVmPid", strconv.Itoa(vmPID),
 		"-Exporter", profile.Exporter, "-SignedDriverDirectory", profile.SignedDriver,
 		"-GuestOnly", "-ManagedPlugin"}
+	if filepath.Dir(vm.qmpPath) != vm.vmDir {
+		// Only a generated filename, never an arbitrary monitor path from the guest.
+		args = append(args, "-RuntimeSocketName", filepath.Base(vm.qmpPath))
+	}
 	if profile.DotNetRoot != "" {
 		args = append(args, "-DotNetRoot", profile.DotNetRoot)
 	}

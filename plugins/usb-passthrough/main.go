@@ -112,12 +112,13 @@ func (p *usbPlugin) runCommand(ctx context.Context, raw json.RawMessage) (any, e
 type vmLocation struct {
 	dataRoot       string
 	name           string
+	vmDir          string
 	qmpPath        string
 	preferencePath string
 }
 
 // The v1 Sidecar API provides the plugin data directory but no QMP broker.
-// Use the existing local AF_UNIX socket layout for stock v0.2.10. The plugin
+// Use only the VM-local or its hashed Windows runtime socket. The plugin
 // never reads VM configuration, the guest disk, or machine identifiers.
 func (p *usbPlugin) resolveVM(name string) (vmLocation, error) {
 	if !vmNamePattern.MatchString(name) {
@@ -135,7 +136,8 @@ func (p *usbPlugin) resolveVM(name string) (vmLocation, error) {
 	return vmLocation{
 		dataRoot:       filepath.Dir(pluginsDir),
 		name:           name,
-		qmpPath:        qmp.SocketPath(vmDir),
+		vmDir:          vmDir,
+		qmpPath:        vmSocketPath(filepath.Dir(pluginsDir), vmDir),
 		preferencePath: filepath.Join(dataDir, "usb-"+strings.ToLower(name)+".json"),
 	}, nil
 }

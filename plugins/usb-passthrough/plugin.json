@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "reimscommunity.usb-passthrough",
-  "version": "0.1.0-beta.6",
+  "version": "0.1.0-beta.7",
   "name": {
     "zh-CN": "USB 直通",
     "en-US": "USB Passthrough"
