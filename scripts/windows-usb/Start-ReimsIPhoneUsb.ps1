@@ -10,6 +10,7 @@ param(
     [ValidateRange(1,65535)][int]$Port = 3240,
     [ValidateRange(0,720)][int]$Minutes = 0,
     [int]$ExpectedVmPid = 0,
+    [ValidatePattern('^[a-f0-9]{16}\.qmp\z')][string]$RuntimeSocketName,
     [switch]$GuestOnly,
     [switch]$ManagedPlugin
 )
@@ -21,6 +22,12 @@ $qmpScript = Join-Path $PSScriptRoot 'IPhoneQmp.ps1'
 $root = (Resolve-Path -LiteralPath $DataRoot).Path
 $vmDir = Join-Path $root "data/reims-ctl/vms/$VMName"
 $qmpPath = Join-Path $vmDir 'qmp.sock'
+if ($RuntimeSocketName) {
+    if (!$ManagedPlugin -or $ExpectedVmPid -le 0 -or (Test-Path -LiteralPath $qmpPath)) {
+        throw 'Unexpected alternate monitor for this VM.'
+    }
+    $qmpPath = Join-Path $root "tmp/reims-ctl/$RuntimeSocketName"
+}
 $exchange = Get-Item -LiteralPath (Join-Path $root "shared/$VMName")
 if (!$exchange.PSIsContainer -or ($exchange.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'Choose the regular ReimsShare directory for this VM.'

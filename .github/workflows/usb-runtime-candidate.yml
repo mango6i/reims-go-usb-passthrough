@@ -12,6 +12,7 @@ on:
       - 'patches/**'
       - 'plugins/usb-passthrough/**'
       - 'internal/qmp/**'
+      - 'scripts/windows-usb/**'
 
 permissions:
   contents: read
@@ -46,6 +47,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          foreach ($script in (Get-ChildItem -Path scripts/windows-usb/*.ps1)) {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          }
           $cli = Join-Path $env:RUNNER_TEMP 'reims-go-v0.3.0-windows-amd64.exe'
           Invoke-WebRequest -Uri 'https://github.com/Nwflower/Reims-Go/releases/download/v0.3.0/reims-go-v0.3.0-windows-amd64.exe' -OutFile $cli
           if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -ne
